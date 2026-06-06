@@ -1,0 +1,122 @@
+Services:
+  # ─── PYTHON AI API (reemplaza Flowise) ──────────────────────────────────
+  python-ai:
+    container_name: arvoice-python-ai
+    build:
+      context: ./python-ai
+      dockerfile: Dockerfile
+    ports:
+      - "3080:3000"
+    environment:
+      - PORT=3000
+      - OLLAMA_HOST=http://ollama:11434
+      - OLLAMA_MODEL=llama3.1:8b
+      - OLLAMA_EMBED_MODEL=nomic-embed-text
+      - POSTGRES_URL=postgresql://arvoice:arvoice2024@postgres:5432/arvoice_final_db
+    depends_on:
+      - ollama
+      - postgres
+    restart: unless-stopped
+    networks:
+      - arvoice-network
+
+  ollama:
+    container_name: arvoice-ollama
+    image: ollama/ollama:latest
+    ports:
+      - "11434:11434"
+    environment:
+      - OLLAMA_NUM_PARALLEL=1
+      - OLLAMA_MAX_LOADED_MODELS=1
+      - OLLAMA_HOST=0.0.0.0
+      - OLLAMA_ORIGINS=*
+    volumes:
+      - ollama_models:/root/.ollama
+    restart: unless-stopped
+    networks:
+      - arvoice-network
+
+  ollama-pull:
+    container_name: arvoice-ollama-pull
+    image: ollama/ollama:latest
+    depends_on:
+      - ollama
+    environment:
+      - OLLAMA_HOST=ollama:11434
+    volumes:
+      - ollama_models:/root/.ollama
+    entrypoint: >
+      /bin/sh -c "
+        sleep 15 &&
+        ollama pull llama3.1:8b &&
+        ollama pull llama3.2 &&
+        ollama pull nomic-embed-text &&
+        echo 'Modelos ARVoice descargados correctamente'
+      "
+    restart: "no"
+    networks:
+      - arvoice-network
+
+  # ─── PYTHON / YOLO API ──────────────────────────────────────────────────
+  yolo:
+    container_name: arvoice-yolo
+    build:
+      context: ./yolo
+      dockerfile: Dockerfile
+    ports:
+      - "8002:8001"
+    environment:
+      - MODEL_PATH=/app/models/yolov8n.pt
+      - CONFIDENCE_THRESHOLD=0.5
+    volumes:
+      - ./yolo/models:/app/models
+      - ./yolo/datasets:/app/datasets
+    depends_on:
+      - postgres
+    restart: unless-stopped
+    networks:
+      - arvoice-network
+
+  # ─── JAVA API REST ──────────────────────────────────────────────────────
+  java-api:
+    container_name: arvoice-java-api
+    build:
+      context: ./java
+      dockerfile: Dockerfile
+    image: arvoice/java-api:latest
+    ports:
+      - "8081:8080"
+    environment:
+      - SERVER_PORT=8080
+      - YOLO_API=http://yolo:8001
+      - FLOWISE_URL=http://python-ai:3000/api/v1/prediction/default
+    depends_on:
+      - python-ai
+      - yolo
+    restart: unless-stopped
+    networks:
+      - arvoice-network
+
+ 
+
+  postgres:
+    container_name: arvoice-postgres
+    image: pgvector/pgvector:pg16
+    environment:
+      - POSTGRES_USER=arvoice
+      - POSTGRES_PASSWORD=arvoice2024
+      - POSTGRES_DB=arvoice_final_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - arvoice-network
+
+networks:
+  arvoice-network:
+    driver: bridge
+
+volumes:
+  ollama_models:
+  postgres_data:
